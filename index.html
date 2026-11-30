@@ -145,7 +145,7 @@ const optP=Object.fromEntries(OPTS);
 const $=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const won=n=>n.toLocaleString('ko-KR')+'원';
-const NAMES=['김경현','김지우','김서현','김유진','백경렬','이수원','임소정'];
+const NAMES=['김경현','김지우','김서현','백경렬','이수원','임소정','최락훈'];
 const blank=()=>({slots:NAMES.map(n=>({name:n,item:'',temp:'ICE',opts:[]}))});
 
 function clean(d){
@@ -154,7 +154,7 @@ function clean(d){
   d.slots.slice(0,N).forEach((s,i)=>{
     if(!s||typeof s!=='object')return;
     const it=byName[s.item]?s.item:'';
-    out.slots[i]={name:String(s.name||NAMES[i]).slice(0,20),item:it,temp:s.temp==='HOT'?'HOT':'ICE',opts:Array.isArray(s.opts)?s.opts.filter(o=>o in optP):[]};
+    out.slots[i]={name:NAMES[i],item:it,temp:s.temp==='HOT'?'HOT':'ICE',opts:Array.isArray(s.opts)?s.opts.filter(o=>o in optP):[]};
     fixTemp(out.slots[i]);
   });
   return out;
@@ -189,8 +189,7 @@ function renderBoard(){
 function renderPanel(force){
   if(!force&&document.activeElement&&document.activeElement.id==='nm')return;
   const s=st.slots[cur],m=byName[s.item],c=cost(s);
-  $('panel').innerHTML=`<h3>${cur+1}번 티켓</h3>
-  <label for="nm">이름</label><input type="text" id="nm" maxlength="20" placeholder="이름 입력" value="${esc(s.name)}">
+  $('panel').innerHTML=`<h3>${esc(who(s,cur))}</h3>
   <label>고른 메뉴</label>
   <div class="sel">${m?`<b>${esc(s.item)}</b>${won(m[2])}${s.opts.length?' + 옵션 '+won(c-m[2]):''} · 합계 <strong>${won(c)}</strong>`:'<span class="empty">오른쪽 메뉴판에서 눌러서 고르세요</span>'}</div>
   ${m&&m[3]?`<label>온도</label><div class="seg">${['ICE','HOT'].map(t=>`<button class="chip${s.temp===t?' on':''}" data-temp="${t}" ${(m[3]==='i'&&t==='HOT')||(m[3]==='h'&&t==='ICE')?'disabled':''}>${t}</button>`).join('')}</div>
