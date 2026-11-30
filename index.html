@@ -59,7 +59,7 @@ input:focus-visible,button:focus-visible{outline:3px solid var(--y);outline-offs
 .cats .chip{flex:none}
 .menu{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,230px),1fr));gap:8px}
 .mi{font:inherit;color:inherit;text-align:left;display:flex;justify-content:space-between;align-items:center;gap:10px;min-height:52px;padding:10px 14px;border-radius:12px;border:2px solid var(--line);background:var(--card);cursor:pointer}
-.mi:hover{border-color:var(--ink)}
+.mi:hover:not(:disabled){border-color:var(--ink)}.mi:disabled{opacity:.38;cursor:not-allowed}
 .mi.on{border-color:var(--ink);background:var(--yd)}
 .mi small{display:block;color:var(--mute);font-size:13px}
 .mi b{white-space:nowrap;font-size:15px;text-align:right}
@@ -104,7 +104,7 @@ textarea{width:100%;min-height:160px;margin-top:10px;font:13px/1.5 monospace;pad
     <input type="search" id="q" placeholder="메뉴 검색 (예: 라떼, 와플)" aria-label="메뉴 검색">
     <div class="cats" id="cats"></div>
     <div class="menu" id="menu"></div>
-    <p class="hint">대표·추천 중복은 합쳤고, 아메리카노 6잔 세트는 1인 메뉴가 아니라 뺐어요.</p>
+    <p class="hint">4,500원 넘는 메뉴는 흐리게 표시되고 고를 수 없어요. 옵션도 합계가 4,500원을 넘으면 못 붙여요. 대표·추천 중복은 합쳤고, 아메리카노 6잔 세트는 1인 메뉴가 아니라 뺐어요.</p>
   </div>
 </div></section>
 
@@ -125,7 +125,7 @@ textarea{width:100%;min-height:160px;margin-top:10px;font:13px/1.5 monospace;pad
 
 <script type="module">
 {
-const N=7;
+const N=7,CAP=4500;
 // [카테고리, 메뉴, 가격, 온도: b=핫/아이스 i=아이스만 h=핫만 ''=음식]
 const CATS=['추천·시즌','커피','디카페인','논커피 라떼','밀크쉐이크','스무디·프라페','에이드·주스','티','와플·케이크','베이커리·스낵'];
 const M=[
@@ -156,6 +156,7 @@ function clean(d){
     const it=byName[s.item]?s.item:'';
     out.slots[i]={name:NAMES[i],item:it,temp:s.temp==='HOT'?'HOT':'ICE',opts:Array.isArray(s.opts)?s.opts.filter(o=>o in optP):[]};
     fixTemp(out.slots[i]);
+    const o=out.slots[i];if(o.item&&byName[o.item][2]>CAP){o.item='';o.opts=[];}while(o.opts.length&&cost(o)>CAP)o.opts.pop();
   });
   return out;
 }
@@ -193,7 +194,7 @@ function renderPanel(force){
   <label>고른 메뉴</label>
   <div class="sel">${m?`<b>${esc(s.item)}</b>${won(m[2])}${s.opts.length?' + 옵션 '+won(c-m[2]):''} · 합계 <strong>${won(c)}</strong>`:'<span class="empty">오른쪽 메뉴판에서 눌러서 고르세요</span>'}</div>
   ${m&&m[3]?`<label>온도</label><div class="seg">${['ICE','HOT'].map(t=>`<button class="chip${s.temp===t?' on':''}" data-temp="${t}" ${(m[3]==='i'&&t==='HOT')||(m[3]==='h'&&t==='ICE')?'disabled':''}>${t}</button>`).join('')}</div>
-  <label>옵션</label><div class="opts">${OPTS.map(([o,p])=>{const on=s.opts.includes(o);return `<button class="chip${on?' on':''}" data-opt="${esc(o)}">${esc(o)} +${p}</button>`;}).join('')}</div>`:''}
+  <label>옵션</label><div class="opts">${OPTS.map(([o,p])=>{const on=s.opts.includes(o);return `<button class="chip${on?' on':''}" data-opt="${esc(o)}" ${!on&&c+p>CAP?'disabled':''}>${esc(o)} +${p}</button>`;}).join('')}</div>`:''}
   <div class="row">${s.item?'<button class="btn warn" id="clr">메뉴 취소</button>':''}${cur<N-1?'<button class="btn ghost" id="next">다음 사람 →</button>':''}</div>`;
 }
 function renderCats(){
@@ -206,7 +207,7 @@ function renderMenu(){
   let html='',last='';
   for(const m of list){
     if(cat==='전체'&&m[0]!==last){html+=`<div class="ch">${esc(m[0])}</div>`;last=m[0];}
-    html+=`<button class="mi${m[1]===sel?' on':''}" data-item="${esc(m[1])}"><span>${esc(m[1])}<small>${m[3]==='i'?'ICE만':m[3]==='h'?'HOT만':m[3]?'HOT/ICE':'푸드'}</small></span><b>${won(m[2])}</b></button>`;
+    html+=`<button class="mi${m[1]===sel?' on':''}" data-item="${esc(m[1])}" ${m[2]>CAP?'disabled':''}><span>${esc(m[1])}<small>${m[3]==='i'?'ICE만':m[3]==='h'?'HOT만':m[3]?'HOT/ICE':'푸드'}</small></span><b>${won(m[2])}</b></button>`;
   }
   $('menu').innerHTML=html;
 }
@@ -241,7 +242,7 @@ $('board').addEventListener('click',e=>{const b=e.target.closest('.tk');if(!b)re
 $('cats').addEventListener('click',e=>{const b=e.target.closest('[data-cat]');if(!b)return;cat=b.dataset.cat;renderCats();renderMenu();});
 $('q').addEventListener('input',()=>{if($('q').value&&cat!=='전체'){cat='전체';renderCats();}renderMenu();});
 $('menu').addEventListener('click',e=>{
-  const b=e.target.closest('[data-item]');if(!b)return;
+  const b=e.target.closest('[data-item]');if(!b||b.disabled||byName[b.dataset.item][2]>CAP)return;
   const s=st.slots[cur];s.item=b.dataset.item;s.opts=[];fixTemp(s);
   save();render(true);toast(who(s,cur)+' → '+s.item);
 });
@@ -249,7 +250,7 @@ $('panel').addEventListener('input',e=>{if(e.target.id!=='nm')return;st.slots[cu
 $('panel').addEventListener('click',e=>{
   const s=st.slots[cur],b=e.target.closest('button');if(!b)return;
   if(b.dataset.temp){s.temp=b.dataset.temp;}
-  else if(b.dataset.opt){const o=b.dataset.opt;s.opts=s.opts.includes(o)?s.opts.filter(x=>x!==o):[...s.opts,o];}
+  else if(b.dataset.opt){const o=b.dataset.opt;s.opts=s.opts.includes(o)?s.opts.filter(x=>x!==o):[...s.opts,o];if(cost(s)>CAP)s.opts.pop();}
   else if(b.id==='clr'){st.slots[cur]={name:s.name||NAMES[cur],item:'',temp:'ICE',opts:[]};}
   else if(b.id==='next'){cur=Math.min(N-1,cur+1);render(true);$('nm')&&$('nm').focus();return;}
   else return;
