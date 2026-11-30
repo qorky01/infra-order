@@ -30,6 +30,7 @@ h1{font-size:clamp(32px,5vw,48px)}h2{font-size:28px;margin-bottom:14px}
 .board{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,210px),1fr));gap:12px}
 .tk{position:relative;text-align:left;font:inherit;color:inherit;background:var(--card);border:2px solid var(--line);border-radius:14px;padding:14px 14px 12px;min-height:132px;cursor:pointer;display:flex;flex-direction:column;gap:4px}
 .tk::after{content:"";position:absolute;left:12px;right:12px;bottom:34px;border-top:2px dashed var(--line)}
+.tk.done{border-color:light-dark(#1b1712,#f4efe4);background:var(--yd)}.lock{font-size:12px;font-weight:800;background:var(--ink);color:var(--bg);border-radius:6px;padding:1px 6px;margin-left:4px}.tk small{color:var(--mute);font-size:12px}.menu.locked .mi{opacity:.5}.btn:disabled{opacity:.4;cursor:not-allowed}
 .tk.on{border-color:var(--ink);box-shadow:0 6px 0 var(--y)}
 .tk .n{font-weight:800}.tk .n.e{color:var(--mute);font-weight:600}
 .tk .m{font-size:15px;line-height:1.35;flex:1}.tk .m.e{color:var(--mute)}
@@ -146,62 +147,77 @@ const $=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const won=n=>n.toLocaleString('ko-KR')+'원';
 const NAMES=['김경현','김지우','김서현','백경렬','이수원','임소정','최락훈'];
-const blank=()=>({slots:NAMES.map(n=>({name:n,item:'',temp:'ICE',opts:[]}))});
+const ADMIN=location.hash==='#admin';
+const emptySlot=i=>({name:NAMES[i],item:'',temp:'ICE',opts:[],ok:false});
+const blank=()=>({slots:NAMES.map((n,i)=>emptySlot(i))});
 
 function clean(d){
   const out=blank();
   if(!d||!Array.isArray(d.slots))return out;
   d.slots.slice(0,N).forEach((s,i)=>{
     if(!s||typeof s!=='object')return;
-    const it=byName[s.item]?s.item:'';
-    out.slots[i]={name:NAMES[i],item:it,temp:s.temp==='HOT'?'HOT':'ICE',opts:Array.isArray(s.opts)?s.opts.filter(o=>o in optP):[]};
-    fixTemp(out.slots[i]);
-    const o=out.slots[i];if(o.item&&byName[o.item][2]>CAP){o.item='';o.opts=[];}while(o.opts.length&&cost(o)>CAP)o.opts.pop();
+    const o={name:NAMES[i],item:byName[s.item]?s.item:'',temp:s.temp==='HOT'?'HOT':'ICE',opts:Array.isArray(s.opts)?s.opts.filter(x=>x in optP):[],ok:false};
+    fixTemp(o);
+    if(o.item&&byName[o.item][2]>CAP){o.item='';o.opts=[];}
+    while(o.opts.length&&cost(o)>CAP)o.opts.pop();
+    // 이미 골라둔 메뉴(확정 기능 이전)는 확정으로 간주
+    o.ok=!!o.item&&s.ok!==false;
+    out.slots[i]=o;
   });
   return out;
 }
 function fixTemp(s){const m=byName[s.item];if(!m)return;if(m[3]==='i')s.temp='ICE';if(m[3]==='h')s.temp='HOT';if(!m[3])s.opts=[];}
-const cost=s=>s.item?byName[s.item][2]+s.opts.reduce((a,o)=>a+optP[o],0):0;
+const cost=s=>s&&s.item?byName[s.item][2]+s.opts.reduce((a,o)=>a+optP[o],0):0;
 const label=s=>{const m=byName[s.item];if(!m)return '';return (m[3]?'('+s.temp+') ':'')+s.item+(s.opts.length?' + '+s.opts.join(', '):'');};
-const who=(s,i)=>s.name.trim()||(i+1)+'번';
+const who=(s,i)=>NAMES[i];
 
-let st=blank(),cur=0,cat='전체',ref=null,tmr=null;
+// 이 기기에서 확정한 티켓 (확정 취소는 이 기기에서만)
+let mine=[];try{mine=JSON.parse(localStorage.getItem('infra-order-mine')||'[]');}catch(e){}
+const saveMine=()=>{try{localStorage.setItem('infra-order-mine',JSON.stringify(mine));}catch(e){}};
+const canUndo=i=>ADMIN||mine.includes(i);
+
+let st=blank(),cur=-1,cat='전체',draft=null,busy=false;
+let mutate=async fn=>{const next=clean(JSON.parse(JSON.stringify(st)));if(fn(next)===false)throw new Error('conflict');st=next;try{localStorage.setItem('compose-club-order',JSON.stringify(st));}catch(e){}};
 try{const l=localStorage.getItem('compose-club-order');if(l)st=clean(JSON.parse(l));}catch(e){}
 
 function status(t){$('status').textContent=t;}
-function save(){
-  try{localStorage.setItem('compose-club-order',JSON.stringify(st));}catch(e){}
-  if(!ref)return;
-  clearTimeout(tmr);
-  tmr=setTimeout(()=>{ref.set(JSON.parse(JSON.stringify(st))).catch(()=>status('저장 실패 · 네트워크를 확인해주세요'));},500);
-}
+const okCount=()=>st.slots.filter(s=>s.ok).length;
+const total=()=>st.slots.reduce((a,s)=>a+(s.ok?cost(s):0),0);
 
-function renderTop(){
-  const done=st.slots.filter(s=>s.item).length,total=st.slots.reduce((a,s)=>a+cost(s),0);
-  $('sDone').textContent=done+'/'+N;$('sTotal').textContent=won(total);
-}
+function renderTop(){$('sDone').textContent=okCount()+'/'+N;$('sTotal').textContent=won(total());}
 function renderBoard(){
-  $('board').innerHTML=st.slots.map((s,i)=>{const c=cost(s);return `<button class="tk${i===cur?' on':''}" data-i="${i}" aria-pressed="${i===cur}">
-  <span class="n${s.name.trim()?'':' e'}">${esc(who(s,i))}</span>
-  <span class="m${s.item?'':' e'}">${s.item?esc((byName[s.item][3]?'('+s.temp+') ':'')+s.item):'메뉴 고르는 중'}</span>
-  <span class="o">${s.opts.length?'+ '+esc(s.opts.join(', ')):'&nbsp;'}</span>
-  <span class="p"><span></span><b>${s.item?won(c):''}</b></span></button>`;}).join('');
+  $('board').innerHTML=st.slots.map((s,i)=>{
+    const d=(!s.ok&&draft&&draft.i===i&&draft.item)?draft:null,v=s.ok?s:d;
+    return `<button class="tk${i===cur?' on':''}${s.ok?' done':''}" data-i="${i}" aria-pressed="${i===cur}">
+  <span class="n">${esc(who(s,i))}${s.ok?' <span class="lock">확정</span>':''}</span>
+  <span class="m${v?'':' e'}">${v?esc((byName[v.item][3]?'('+v.temp+') ':'')+v.item):(s.ok?'':'아직 안 골랐어요')}${d?' <small>(확인 전)</small>':''}</span>
+  <span class="o">${v&&v.opts.length?'+ '+esc(v.opts.join(', ')):'&nbsp;'}</span>
+  <span class="p"><span></span><b>${v?won(cost(v)):''}</b></span></button>`;}).join('');
 }
-function renderPanel(force){
-  if(!force&&document.activeElement&&document.activeElement.id==='nm')return;
-  const s=st.slots[cur],m=byName[s.item],c=cost(s);
-  $('panel').innerHTML=`<h3>${esc(who(s,cur))}</h3>
+function renderPanel(){
+  const P=$('panel');
+  if(cur<0){P.innerHTML='<h3>내 이름을 눌러주세요</h3><p class="hint">위 주문 티켓에서 본인 이름을 누르고, 메뉴를 고른 뒤 <b>확인</b>을 누르면 주문이 확정돼요. 확정된 주문은 다른 사람이 바꿀 수 없어요.</p>';return;}
+  const s=st.slots[cur];
+  if(s.ok){
+    P.innerHTML=`<h3>${esc(who(s,cur))}</h3><div class="sel"><b>${esc(label(s))}</b>합계 <strong>${won(cost(s))}</strong></div>
+    <p class="hint">확정된 주문이에요. 바꾸려면 ${canUndo(cur)?'아래 버튼으로 확정을 취소하세요.':'확정한 폰에서 취소하거나 경렬님께 말해주세요.'}</p>
+    ${canUndo(cur)?'<div class="row"><button class="btn warn" id="undo">확정 취소</button></div>':''}`;
+    return;
+  }
+  const d=draft&&draft.i===cur?draft:(draft={i:cur,item:'',temp:'ICE',opts:[]}),m=byName[d.item],c=cost(d);
+  P.innerHTML=`<h3>${esc(who(s,cur))}</h3>
   <label>고른 메뉴</label>
-  <div class="sel">${m?`<b>${esc(s.item)}</b>${won(m[2])}${s.opts.length?' + 옵션 '+won(c-m[2]):''} · 합계 <strong>${won(c)}</strong>`:'<span class="empty">오른쪽 메뉴판에서 눌러서 고르세요</span>'}</div>
-  ${m&&m[3]?`<label>온도</label><div class="seg">${['ICE','HOT'].map(t=>`<button class="chip${s.temp===t?' on':''}" data-temp="${t}" ${(m[3]==='i'&&t==='HOT')||(m[3]==='h'&&t==='ICE')?'disabled':''}>${t}</button>`).join('')}</div>
-  <label>옵션</label><div class="opts">${OPTS.map(([o,p])=>{const on=s.opts.includes(o);return `<button class="chip${on?' on':''}" data-opt="${esc(o)}" ${!on&&c+p>CAP?'disabled':''}>${esc(o)} +${p}</button>`;}).join('')}</div>`:''}
-  <div class="row">${s.item?'<button class="btn warn" id="clr">메뉴 취소</button>':''}${cur<N-1?'<button class="btn ghost" id="next">다음 사람 →</button>':''}</div>`;
+  <div class="sel">${m?`<b>${esc(d.item)}</b>${won(m[2])}${d.opts.length?' + 옵션 '+won(c-m[2]):''} · 합계 <strong>${won(c)}</strong>`:'<span class="empty">메뉴판에서 눌러서 고르세요</span>'}</div>
+  ${m&&m[3]?`<label>온도</label><div class="seg">${['ICE','HOT'].map(t=>`<button class="chip${d.temp===t?' on':''}" data-temp="${t}" ${(m[3]==='i'&&t==='HOT')||(m[3]==='h'&&t==='ICE')?'disabled':''}>${t}</button>`).join('')}</div>
+  <label>옵션</label><div class="opts">${OPTS.map(([o,p])=>{const on=d.opts.includes(o);return `<button class="chip${on?' on':''}" data-opt="${esc(o)}" ${!on&&c+p>CAP?'disabled':''}>${esc(o)} +${p}</button>`;}).join('')}</div>`:''}
+  <div class="row"><button class="btn" id="ok" ${m&&!busy?'':'disabled'}>확인 · 주문 확정</button></div>
+  <p class="hint">확인을 누르면 확정돼서 다른 사람이 바꿀 수 없어요.</p>`;
 }
 function renderCats(){
   $('cats').innerHTML=['전체',...CATS].map(c=>`<button class="chip${c===cat?' on':''}" data-cat="${esc(c)}">${esc(c)}</button>`).join('');
 }
 function renderMenu(){
-  const q=$('q').value.trim().replace(/\s/g,''),sel=st.slots[cur].item;
+  const q=$('q').value.trim().replace(/\s/g,''),locked=cur<0||st.slots[cur].ok,sel=draft&&draft.i===cur?draft.item:'';
   const list=M.filter(m=>(cat==='전체'||m[0]===cat)&&(!q||m[1].replace(/\s/g,'').includes(q)));
   if(!list.length){$('menu').innerHTML='<p class="empty">찾는 메뉴가 없어요.</p>';return;}
   let html='',last='';
@@ -210,61 +226,81 @@ function renderMenu(){
     html+=`<button class="mi${m[1]===sel?' on':''}" data-item="${esc(m[1])}" ${m[2]>CAP?'disabled':''}><span>${esc(m[1])}<small>${m[3]==='i'?'ICE만':m[3]==='h'?'HOT만':m[3]?'HOT/ICE':'푸드'}</small></span><b>${won(m[2])}</b></button>`;
   }
   $('menu').innerHTML=html;
+  $('menu').classList.toggle('locked',locked);
 }
 function aggregate(){
   const map=new Map();
-  st.slots.forEach(s=>{if(!s.item)return;const k=label(s);const e=map.get(k)||{n:0,p:cost(s)};e.n++;map.set(k,e);});
+  st.slots.forEach(s=>{if(!s.ok)return;const k=label(s);const e=map.get(k)||{n:0,p:cost(s)};e.n++;map.set(k,e);});
   return [...map.entries()].sort((a,b)=>b[1].n-a[1].n);
 }
 function renderSum(){
-  const ag=aggregate(),total=st.slots.reduce((a,s)=>a+cost(s),0);
-  $('agg').innerHTML=ag.length?`<tbody>${ag.map(([k,e])=>`<tr><td>${esc(k)} ×${e.n}</td><td>${won(e.p*e.n)}</td></tr>`).join('')}</tbody><tfoot><tr><td>총 결제</td><td>${won(total)}</td></tr></tfoot>`:'<tr><td class="empty">아직 주문이 없어요</td></tr>';
-  $('who').innerHTML=`<tbody>${st.slots.map((s,i)=>`<tr><td><b>${esc(who(s,i))}</b><br>${s.item?esc(label(s)):'<span class="empty">미정</span>'}</td><td>${s.item?won(cost(s)):''}</td></tr>`).join('')}</tbody>`;
+  const ag=aggregate();
+  $('agg').innerHTML=ag.length?`<tbody>${ag.map(([k,e])=>`<tr><td>${esc(k)} ×${e.n}</td><td>${won(e.p*e.n)}</td></tr>`).join('')}</tbody><tfoot><tr><td>총 결제</td><td>${won(total())}</td></tr></tfoot>`:'<tr><td class="empty">아직 확정된 주문이 없어요</td></tr>';
+  $('who').innerHTML=`<tbody>${st.slots.map((s,i)=>`<tr><td><b>${esc(who(s,i))}</b><br>${s.ok?esc(label(s)):'<span class="empty">미정</span>'}</td><td>${s.ok?won(cost(s)):''}</td></tr>`).join('')}</tbody>`;
+  $('reset').hidden=!ADMIN;
 }
-function render(force){renderTop();renderBoard();renderPanel(force);renderMenu();renderSum();}
+function render(){renderTop();renderBoard();renderPanel();renderMenu();renderSum();}
 
 function sumText(){
-  const ag=aggregate(),total=st.slots.reduce((a,s)=>a+cost(s),0),done=st.slots.filter(s=>s.item).length;
-  return `[컴포즈커피 동아리 주문] ${done}/${N}명\n\n`+st.slots.map((s,i)=>`· ${who(s,i)}: ${s.item?label(s)+' — '+won(cost(s)):'미정'}`).join('\n')+
-  `\n\n[매장 주문]\n`+ag.map(([k,e])=>`${k} ×${e.n}`).join('\n')+`\n\n총 결제 ${won(total)}`;
+  const ag=aggregate();
+  return `[컴포즈커피 동아리 주문] ${okCount()}/${N}명\n\n`+st.slots.map((s,i)=>`· ${who(s,i)}: ${s.ok?label(s)+' — '+won(cost(s)):'미정'}`).join('\n')+
+  `\n\n[매장 주문]\n`+ag.map(([k,e])=>`${k} ×${e.n}`).join('\n')+`\n\n총 결제 ${won(total())}`;
 }
 function menuText(){
   return `☕ 컴포즈커피 주문 받아요! 1인 1메뉴, 4,500원까지 골라주세요\n메뉴 + HOT/ICE 알려주세요\n`+CATS.map(c=>`\n[${c}]\n`+M.filter(m=>m[0]===c).map(m=>`${m[1]} ${m[2].toLocaleString('ko-KR')}`).join(' / ')).join('\n');
 }
 let tt;
-function toast(t){$('toast').textContent=t;$('toast').classList.add('on');clearTimeout(tt);tt=setTimeout(()=>$('toast').classList.remove('on'),1600);}
+function toast(t){$('toast').textContent=t;$('toast').classList.add('on');clearTimeout(tt);tt=setTimeout(()=>$('toast').classList.remove('on'),1800);}
 function copy(t){
   const fb=()=>{const a=$('fallback');a.hidden=false;a.value=t;a.focus();a.select();toast('아래 텍스트를 직접 복사하세요');};
   try{navigator.clipboard.writeText(t).then(()=>{$('fallback').hidden=true;toast('복사했어요');},fb);}catch(e){fb();}
 }
 
-$('board').addEventListener('click',e=>{const b=e.target.closest('.tk');if(!b)return;cur=+b.dataset.i;render(true);});
+$('board').addEventListener('click',e=>{const b=e.target.closest('.tk');if(!b)return;const i=+b.dataset.i;if(i!==cur){cur=i;if(!draft||draft.i!==i)draft=null;}render();if(innerWidth<820)$('panel').scrollIntoView({behavior:'smooth',block:'start'});});
 $('cats').addEventListener('click',e=>{const b=e.target.closest('[data-cat]');if(!b)return;cat=b.dataset.cat;renderCats();renderMenu();});
 $('q').addEventListener('input',()=>{if($('q').value&&cat!=='전체'){cat='전체';renderCats();}renderMenu();});
 $('menu').addEventListener('click',e=>{
   const b=e.target.closest('[data-item]');if(!b||b.disabled||byName[b.dataset.item][2]>CAP)return;
-  const s=st.slots[cur];s.item=b.dataset.item;s.opts=[];fixTemp(s);
-  save();render(true);toast(who(s,cur)+' → '+s.item);
+  if(cur<0){toast('먼저 위에서 내 이름을 눌러주세요');$('board').scrollIntoView({behavior:'smooth'});return;}
+  if(st.slots[cur].ok){toast('이미 확정된 주문이에요');return;}
+  draft={i:cur,item:b.dataset.item,temp:'ICE',opts:[]};fixTemp(draft);
+  render();if(innerWidth<820)$('panel').scrollIntoView({behavior:'smooth',block:'start'});
 });
-$('panel').addEventListener('input',e=>{if(e.target.id!=='nm')return;st.slots[cur].name=e.target.value.slice(0,20);save();renderTop();renderBoard();renderSum();});
-$('panel').addEventListener('click',e=>{
-  const s=st.slots[cur],b=e.target.closest('button');if(!b)return;
-  if(b.dataset.temp){s.temp=b.dataset.temp;}
-  else if(b.dataset.opt){const o=b.dataset.opt;s.opts=s.opts.includes(o)?s.opts.filter(x=>x!==o):[...s.opts,o];if(cost(s)>CAP)s.opts.pop();}
-  else if(b.id==='clr'){st.slots[cur]={name:s.name||NAMES[cur],item:'',temp:'ICE',opts:[]};}
-  else if(b.id==='next'){cur=Math.min(N-1,cur+1);render(true);$('nm')&&$('nm').focus();return;}
-  else return;
-  save();render(true);
+$('panel').addEventListener('click',async e=>{
+  const b=e.target.closest('button');if(!b||b.disabled||busy)return;
+  if(b.dataset.temp&&draft){draft.temp=b.dataset.temp;render();return;}
+  if(b.dataset.opt&&draft){const o=b.dataset.opt;draft.opts=draft.opts.includes(o)?draft.opts.filter(x=>x!==o):[...draft.opts,o];if(cost(draft)>CAP)draft.opts.pop();render();return;}
+  if(b.id==='ok'&&draft&&draft.item){
+    const i=draft.i,d={...draft,opts:[...draft.opts]};busy=true;renderPanel();
+    try{
+      await mutate(x=>{if(x.slots[i].ok)return false;x.slots[i]={name:NAMES[i],item:d.item,temp:d.temp,opts:d.opts,ok:true};});
+      if(!mine.includes(i)){mine.push(i);saveMine();}
+      draft=null;toast(NAMES[i]+'님 주문 확정!');
+    }catch(err){toast(err.message==='conflict'?'이미 다른 곳에서 확정됐어요':'저장 실패 · 다시 눌러주세요');}
+    busy=false;render();return;
+  }
+  if(b.id==='undo'&&canUndo(cur)){
+    const i=cur,old=st.slots[i];busy=true;
+    try{
+      await mutate(x=>{x.slots[i]=emptySlot(i);});
+      draft={i,item:old.item,temp:old.temp,opts:[...old.opts]};
+      mine=mine.filter(x=>x!==i);saveMine();toast('확정을 취소했어요 · 다시 고르고 확인하세요');
+    }catch(err){toast('취소 실패 · 다시 눌러주세요');}
+    busy=false;render();
+  }
 });
 $('cpSum').addEventListener('click',()=>copy(sumText()));
 $('cpMenu').addEventListener('click',()=>copy(menuText()));
 let armed=false;
-$('reset').addEventListener('click',()=>{
+$('reset').addEventListener('click',async()=>{
+  if(!ADMIN)return;
   if(!armed){armed=true;$('reset').textContent='정말 전부 지울까요? 한 번 더';setTimeout(()=>{armed=false;$('reset').textContent='새 주문 시작';},3000);return;}
-  armed=false;$('reset').textContent='새 주문 시작';st=blank();cur=0;save();render(true);toast('새 주문을 시작해요');
+  armed=false;$('reset').textContent='새 주문 시작';
+  try{await mutate(x=>{x.slots=blank().slots;});mine=[];saveMine();draft=null;cur=-1;toast('새 주문을 시작해요');}catch(e){toast('초기화 실패');}
+  render();
 });
 
-renderCats();render(true);status('이 폰에만 저장 중 (서버 미연결)');
+renderCats();render();status('이 폰에만 저장 중 (서버 미연결)');
 
 // ===== Firebase =====
 const firebaseConfig = {
@@ -278,18 +314,22 @@ const firebaseConfig = {
 if(firebaseConfig.apiKey){
   try{
     const {initializeApp}=await import('https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js');
-    const {getFirestore,doc,onSnapshot,setDoc}=await import('https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js');
+    const {getFirestore,doc,onSnapshot,runTransaction}=await import('https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js');
     const fs=getFirestore(initializeApp(firebaseConfig));
-    const r=doc(fs,'composeOrders','current');let first=true;
+    const r=doc(fs,'composeOrders','current');
     const to=setTimeout(()=>status('서버 연결이 늦어요 · 잠시 후 다시 열어주세요'),10000);
-    ref={set:d=>setDoc(r,d)};
+    mutate=fn=>runTransaction(fs,async tx=>{
+      const snap=await tx.get(r);
+      const next=clean(snap.exists()?snap.data():null);
+      if(fn(next)===false)throw new Error('conflict');
+      tx.set(r,next);
+    });
     onSnapshot(r,s=>{
       clearTimeout(to);
-      if(s.exists()){if(!s.metadata.hasPendingWrites){st=clean(s.data());render(false);}}
-      else if(first)save();
-      first=false;status('실시간 공유 중 · 다 같이 보는 주문판이에요');
-    },()=>{clearTimeout(to);ref=null;status('서버 연결 실패 · 이 폰에만 저장 중');});
-  }catch(e){status('서버 연결 실패 · 이 폰에만 저장 중');}
+      st=clean(s.exists()?s.data():null);render();
+      status('실시간 공유 중 · 다 같이 보는 주문판이에요'+(ADMIN?' · 관리자 모드':''));
+    },()=>{clearTimeout(to);status('서버 연결 실패 · 새로고침 해주세요');});
+  }catch(e){status('서버 연결 실패 · 새로고침 해주세요');}
 }
 }
 </script>
